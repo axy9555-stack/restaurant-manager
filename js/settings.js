@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  var SCRIPT_VERSION = '20261201h'; // 与 index.html 各 script 的 ?v= 一致
+  var SCRIPT_VERSION = '20261201i'; // 与 index.html 各 script 的 ?v= 一致
 
   function S() { return root.RMStore; }
 
