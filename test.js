@@ -1,4 +1,4 @@
-/* 云栖饭店 chunk 1–8 自测：node test.js（不依赖浏览器） */
+/* 云栖饭店 chunk 1–8 + 上线修复 自测：node test.js（不依赖浏览器） */
 'use strict';
 
 var mem = {};
@@ -23,6 +23,7 @@ var ST = require('./js/stock.js');
 var RP = require('./js/reports.js');
 var RO = require('./js/roles.js');
 var AU = require('./js/audit.js');
+var RS = require('./js/settings.js');
 var Y = global.Y;
 
 var total = 0, failed = 0;
@@ -377,13 +378,15 @@ eq(Number.isInteger(Y.toCents('88.88')), true, 'toCents 结果为整数');
 section('经营看板');
 fresh();
 var sum = D.summary();
-eq(sum.revenueCents, 0, '今日营业额 0 分');
-eq(Y(sum.revenueCents), '¥0.00', '今日营业额显示 ¥0.00');
+eq(sum.revenueCents, 8600, '今日营业额 8600 分（与报表同口径）');
+eq(Y(sum.revenueCents), '¥86.00', '今日营业额显示 ¥86.00');
+eq(sum.orders, 1, '今日订单 1 单');
+eq(sum.avgPerTable, 8600, '桌均 8600（与报表一致）');
 eq(sum.inUse, 5, '在用桌数 = 用餐中 4 + 待清台 1');
 eq(sum.busy, 4, '用餐中 4');
 eq(sum.free, 13, '空净桌 13');
 eq(sum.booked, 2, '已预订 2');
-eq(sum.turnoverRate, 0, '翻台率 0');
+eq(sum.turnoverRate, 0.05, '翻台率 0.05（与报表一致）');
 var gs = D.groups();
 eq(gs.length, 2, '两个区域');
 eq(gs[0].title, '大厅区', '区域 1 大厅区');
@@ -395,7 +398,7 @@ var el = { innerHTML: '' };
 D.render(el);
 var html = el.innerHTML;
 eq((html.match(/class="card"/g) || []).length, 6, '看板 6 张统计卡');
-['今日营业额', '在用桌数', '用餐中', '空净桌', '已预订', '翻台率', '大厅区', '包间区', '¥0.00'].forEach(function (w) {
+['今日营业额', '在用桌数', '用餐中', '空净桌', '已预订', '翻台率', '大厅区', '包间区', '¥86.00', '今日订单 1 单', '桌均 ¥86.00'].forEach(function (w) {
   ok(html.indexOf(w) !== -1, '看板包含「' + w + '」');
 });
 eq((html.match(/class="tile /g) || []).length, 20, '桌位图 20 块卡片');
@@ -2340,6 +2343,127 @@ S.load();
 ok(localStorage.getItem('rm_backup_2026-12-01g') !== null, 'g 版本数据备份到 rm_backup_2026-12-01g');
 eq(S.state.auditLog.length, 10, 'g 升 h 后审计日志按种子重建');
 
+/* ---------- 上线修复 1：看板与报表同口径 ---------- */
+section('看板 stats 与报表口径一致');
+fresh();
+var sum = D.summary();
+var rep = RP.dailyRevenue();
+var ts = RP.tableStats();
+eq(sum.revenueCents, rep.revenue, '看板营收 === 报表营收');
+eq(sum.orders, rep.bills, '看板订单数 === 报表结账单数');
+eq(sum.turnoverRate, ts.turnover, '看板翻台率 === 报表翻台率');
+eq(sum.avgPerTable, ts.avgPerTable, '看板桌均 === 报表桌均');
+eq(sum.revenueCents, 8600, '种子口径营收 8600');
+eq(sum.orders, 1, '种子口径 1 单');
+eq(sum.turnoverRate, 0.05, '种子口径翻台率 0.05');
+eq(sum.avgPerTable, 8600, '种子口径桌均 8600');
+// 结一单后看板同步变化
+B.checkout('T02', { method: '现金', paid: 20000 });
+sum = D.summary();
+rep = RP.dailyRevenue();
+ts = RP.tableStats();
+eq(sum.revenueCents, rep.revenue, '结账后看板营收仍与报表一致');
+eq(sum.orders, rep.bills, '结账后订单数同步');
+eq(sum.orders, 2, '结账后 2 单');
+eq(sum.revenueCents, 8600 + 11500, '结账后营收累加');
+eq(sum.turnoverRate, 0.1, '结账后翻台率 0.10');
+eq(sum.avgPerTable, (8600 + 11500) / 2, '结账后桌均变化');
+// 渲染只读且带新数据
+var snap = JSON.stringify(S.state);
+el = { innerHTML: '' };
+D.render(el);
+eq(JSON.stringify(S.state), snap, '看板渲染不写 state');
+ok(el.innerHTML.indexOf('¥201.00') !== -1, '看板显示结账后营收 ¥201.00');
+ok(el.innerHTML.indexOf('今日订单 2 单') !== -1, '看板提示今日订单 2 单');
+
+/* ---------- 上线修复 2：结账后 renderBilling 立即刷新 ---------- */
+section('结账后 renderBilling 立即刷新');
+fresh();
+var bEls2 = {
+  '[data-discount]': { value: '10' }, '[data-roundoff]': { checked: false },
+  '[data-method]': { value: '现金' }, '[data-paid]': { value: '200' },
+  '[data-change]': { textContent: '', style: {} },
+  '[data-member]': { value: '' }, '[data-coupon]': { value: '' }
+};
+el = { innerHTML: '', querySelector: function (sel) { return bEls2[sel] || { value: '' }; } };
+B.renderBilling(el);
+el.onchange({ target: { value: 'T02', getAttribute: function (a) { return a === 'data-filter' ? 'table' : null; } } });
+ok(el.innerHTML.indexOf('今日已结 1 单') !== -1, '结账前汇总 1 单');
+ok(el.innerHTML.indexOf('账单明细 · T02') !== -1, '结账前显示 T02 明细');
+el.onclick({ target: { getAttribute: function (a) { return a === 'data-act' ? 'checkout' : null; }, closest: function () { return this; } } });
+// 同一次 onclick 调用内返回后，视图立即是结账后状态
+ok(el.innerHTML.indexOf('BL-20261201-002 已结账') !== -1, '立即出现新账单成功提示');
+ok(el.innerHTML.indexOf('今日已结 2 单') !== -1, '汇总立即更新为 2 单');
+ok(el.innerHTML.indexOf('收款 ¥201.00') !== -1, '收款额立即更新 ¥201.00');
+ok(el.innerHTML.indexOf('BL-20261201-002') !== -1, '今日已结账单列表立即含新账单');
+ok(el.innerHTML.indexOf('T02（大厅）') === -1, '已结账桌不再出现在桌台下拉');
+ok(el.innerHTML.indexOf('账单明细 · T05') !== -1, '明细自动切到下一张用餐中的桌');
+var stAfter = JSON.parse(localStorage.getItem('rm_state'));
+eq(stAfter.bills.length, 2, '且没有产生重复账单');
+
+/* ---------- 上线修复 3：系统设置页 ---------- */
+section('系统设置页');
+fresh();
+eq(typeof global.RMSettings, 'object', 'window.RMSettings 存在');
+eq(typeof RS.renderSettings, 'function', 'RS.renderSettings 是函数');
+var sEls2 = { '[data-set-operator]': { value: '李前台' } };
+el = { innerHTML: '', querySelector: function (sel) { return sEls2[sel] || { value: '' }; } };
+function mkSetBtn(act) {
+  return { target: { getAttribute: function (a) { return a === 'data-act' ? act : null; }, closest: function () { return this; } } };
+}
+RS._resetUi();
+RS.renderSettings(el);
+var sethtml = el.innerHTML;
+ok(sethtml.indexOf('<h2>系统设置</h2>') !== -1, '页标题');
+ok(sethtml.indexOf('2026-12-01') !== -1, '营业日只读展示');
+ok(sethtml.indexOf('不提供修改入口') !== -1, '营业日说明');
+ok(sethtml.indexOf('data-set-operator') !== -1, '操作员输入框');
+ok(sethtml.indexOf('SEED_VERSION 2026-12-01h') !== -1, '种子版本展示');
+ok(sethtml.indexOf('?v=20261201h') !== -1, '脚本版本展示');
+ok(sethtml.indexOf('data-set-role') !== -1, '角色下拉');
+eq((sethtml.match(/<option value="(店长|前台|后厨|收银|财务|审计)"/g) || []).length, 6, '6 个角色选项');
+ok(sethtml.indexOf('恢复演示数据') !== -1, '恢复按钮初始文字');
+ok(sethtml.indexOf('确认恢复？再点一次执行') === -1, '初始非确认态');
+eq(typeof el.onclick, 'function', '绑定了操作');
+eq(typeof el.onchange, 'function', '绑定了角色切换');
+// 操作员保存
+sEls2['[data-set-operator]'].value = '王经理';
+el.onclick(mkSetBtn('op-save'));
+ok(el.innerHTML.indexOf('操作员已保存为「王经理」') !== -1, '保存提示');
+eq(S.state.settings.operator, '王经理', '操作员写回并落盘');
+eq(JSON.parse(localStorage.getItem('rm_state')).settings.operator, '王经理', '操作员已落盘');
+sEls2['[data-set-operator]'].value = '   ';
+el.onclick(mkSetBtn('op-save'));
+ok(el.innerHTML.indexOf('操作员姓名不能为空') !== -1, '空操作员行内报错');
+// 角色切换
+el.onchange({ target: { value: '审计', getAttribute: function (a) { return a === 'data-set-role' ? 'x' : null; } } });
+ok(el.innerHTML.indexOf('当前角色已切换为「审计」') !== -1, '切换提示');
+eq(RO.currentRole(), '审计', '角色切换生效');
+eq(S.state.settings.role, '审计', '角色已落盘');
+el.onchange({ target: { value: '店长', getAttribute: function (a) { return a === 'data-set-role' ? 'x' : null; } } });
+eq(RO.currentRole(), '店长', '切回店长');
+
+section('恢复演示数据两步确认');
+fresh();
+RS._resetUi();
+RS.renderSettings(el);
+// 第一步：按钮变确认态，但不执行
+el.onclick(mkSetBtn('reset'));
+ok(el.innerHTML.indexOf('确认恢复？再点一次执行') !== -1, '第一步按钮变确认文字');
+ok(el.innerHTML.indexOf('5 秒内再点一次确认执行') !== -1, '确认态提示');
+eq(JSON.parse(localStorage.getItem('rm_state')).settings.operator, '李前台', '第一步未清数据');
+// 超时（>5s）：视为重新武装，再次变成第一步，不清数据
+RS._ui.deadline = Date.now() - 1; // 模拟 5 秒超时
+el.onclick(mkSetBtn('reset'));
+ok(el.innerHTML.indexOf('确认恢复？再点一次执行') !== -1, '超时后重新进入第一步');
+ok(JSON.parse(localStorage.getItem('rm_state')) !== null, '超时二次点击未清数据');
+// 第二步（5 秒内）：清 localStorage
+el.onclick(mkSetBtn('reset'));
+eq(localStorage.getItem('rm_state'), null, '二次确认命中后清空 localStorage');
+// 重新加载种子回到可用状态
+S.load();
+eq(S.state.settings.operator, '李前台', '恢复后种子重建');
+
 /* ---------- 静态检查 ---------- */
 section('静态检查');
 var fs = require('fs'), path = require('path');
@@ -2347,8 +2471,8 @@ var index = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 ok(index.indexOf('<title>云栖饭店 · 餐饮管理系统</title>') !== -1, '页面标题');
 ok(index.indexOf('<div id="content">') !== -1, '主内容区 #content');
 ok(index.indexOf('已建模块') < index.indexOf('待建模块') && index.indexOf('已建模块') !== -1, '导航分组：已建模块 / 待建模块');
-var NAV_BUILT = ['经营看板', '餐桌档案', '菜品管理', '点餐下单', '后厨出菜', '收银结账', '会员管理', '优惠券', '库存采购', '经营报表', '权限角色', '审计日志'];
-var NAV_PENDING = ['系统设置'];
+var NAV_BUILT = ['经营看板', '餐桌档案', '菜品管理', '点餐下单', '后厨出菜', '收银结账', '会员管理', '优惠券', '库存采购', '经营报表', '权限角色', '审计日志', '系统设置'];
+var NAV_PENDING = [];
 var builtPos = index.indexOf('已建模块');
 var pendingPos = index.indexOf('待建模块');
 NAV_BUILT.forEach(function (name) {
@@ -2371,6 +2495,7 @@ ok(index.indexOf('<a href="#/stock" data-route="stock" class="pending">') === -1
 ok(index.indexOf('<a href="#/report" data-route="report" class="pending">') === -1, '经营报表已移出 pending');
 ok(index.indexOf('<a href="#/roles" data-route="roles" class="pending">') === -1, '权限角色未挂 pending');
 ok(index.indexOf('<a href="#/audit" data-route="audit" class="pending">') === -1, '审计日志未挂 pending');
+ok(index.indexOf('<a href="#/settings" data-route="settings" class="pending">') === -1, '系统设置已移出 pending');
 ok(index.indexOf('会员优惠') === -1, '旧的「会员优惠」入口已替换');
 ok(index.indexOf('menu: function (el) { RMMenu.render(el); }') !== -1, '路由已接 RMMenu.render');
 ok(index.indexOf('order: function (el) { RMOrder.render(el); }') !== -1, '路由已接 RMOrder.render');
@@ -2382,10 +2507,11 @@ ok(index.indexOf('stock: function (el) { RMStock.renderStock(el); }') !== -1, '�
 ok(index.indexOf('report: function (el) { RMReports.renderReports(el); }') !== -1, '路由已接 RMReports.renderReports');
 ok(index.indexOf('roles: function (el) { RMRoles.renderRoles(el); }') !== -1, '路由已接 RMRoles.renderRoles');
 ok(index.indexOf('audit: function (el) { RMAudit.renderAudit(el); }') !== -1, '路由已接 RMAudit.renderAudit');
+ok(index.indexOf('settings: function (el) { RMSettings.renderSettings(el); }') !== -1, '路由已接 RMSettings.renderSettings');
 ok(index.indexOf('房态看板') === -1, '没有残留的「房态看板」');
 var srcs = [], re = /<script[^>]*\ssrc="([^"]+)"/g, m;
 while ((m = re.exec(index))) srcs.push(m[1]);
-eq(srcs.length, 13, 'index.html 引用 13 个脚本');
+eq(srcs.length, 14, 'index.html 引用 14 个脚本');
 ok(srcs.indexOf('js/order.js?v=20261201h') !== -1, '引入 js/order.js?v=20261201h');
 ok(srcs.indexOf('js/kitchen.js?v=20261201h') !== -1, '引入 js/kitchen.js?v=20261201h');
 ok(srcs.indexOf('js/billing.js?v=20261201h') !== -1, '引入 js/billing.js?v=20261201h');
@@ -2395,11 +2521,12 @@ ok(srcs.indexOf('js/stock.js?v=20261201h') !== -1, '引入 js/stock.js?v=2026120
 ok(srcs.indexOf('js/reports.js?v=20261201h') !== -1, '引入 js/reports.js?v=20261201h');
 ok(srcs.indexOf('js/roles.js?v=20261201h') !== -1, '引入 js/roles.js?v=20261201h');
 ok(srcs.indexOf('js/audit.js?v=20261201h') !== -1, '引入 js/audit.js?v=20261201h');
+ok(srcs.indexOf('js/settings.js?v=20261201h') !== -1, '引入 js/settings.js?v=20261201h');
 srcs.forEach(function (src) {
   ok(/\?v=20261201h$/.test(src), src + ' 带 ?v=20261201h');
   ok(fs.existsSync(path.join(__dirname, src.split('?')[0])), src + ' 文件存在');
 });
-['index.html', 'js/store.js', 'js/tables.js', 'js/dashboard.js', 'js/menu.js', 'js/order.js', 'js/kitchen.js', 'js/billing.js', 'js/member.js', 'js/promo.js', 'js/stock.js', 'js/reports.js', 'js/roles.js', 'js/audit.js'].forEach(function (f) {
+['index.html', 'js/store.js', 'js/tables.js', 'js/dashboard.js', 'js/menu.js', 'js/order.js', 'js/kitchen.js', 'js/billing.js', 'js/member.js', 'js/promo.js', 'js/stock.js', 'js/reports.js', 'js/roles.js', 'js/audit.js', 'js/settings.js'].forEach(function (f) {
   var code = fs.readFileSync(path.join(__dirname, f), 'utf8');
   ok(!/\b(confirm|prompt|alert)\s*\(/.test(code), f + ' 不使用 confirm / prompt / alert');
 });

@@ -13,16 +13,22 @@
     });
   }
 
-  /* 看板数据；chunk 1 还没有订单，营业额与翻台率固定为 0 */
+  /* 看板数据：桌数卡片用 RMTables，营收/翻台率/桌均与经营报表同一份数据、同一计算
+     （RMReports.dailyRevenue / tableStats，只读） */
   function summary() {
     var st = root.RMTables.stats();
+    var rep = root.RMReports;
+    var rev = rep ? rep.dailyRevenue() : { bills: 0, revenue: 0 };
+    var ts = rep ? rep.tableStats() : { turnover: 0, avgPerTable: 0 };
     return {
-      revenueCents: 0,
+      revenueCents: rev.revenue,
+      orders: rev.bills,
+      avgPerTable: ts.avgPerTable,
       inUse: st.busy + st.cleaning, // 在用 = 用餐中 + 待清台（桌面被占、不可接客）
       busy: st.busy,
       free: st.free,
       booked: st.booked,
-      turnoverRate: 0,
+      turnoverRate: ts.turnover,
       stats: st
     };
   }
@@ -37,12 +43,12 @@
   function render(el) {
     var T = root.RMTables, Y = root.Y, s = summary();
     var cards = [
-      { label: '今日营业额', value: Y(s.revenueCents), hint: '尚无订单' },
+      { label: '今日营业额', value: Y(s.revenueCents), hint: s.orders > 0 ? '今日订单 ' + s.orders + ' 单' : '尚无订单' },
       { label: '在用桌数', value: s.inUse, hint: '用餐中 + 待清台 / 共 ' + s.stats.total + ' 桌' },
       { label: '用餐中', value: s.busy, hint: '上座率 ' + Math.round(s.stats.occupancyRate * 100) + '%' },
       { label: '空净桌', value: s.free, hint: '可直接开台' },
       { label: '已预订', value: s.booked, hint: '待客人到店' },
-      { label: '翻台率', value: s.turnoverRate, hint: '尚无结账记录' }
+      { label: '翻台率', value: s.turnoverRate.toFixed(2), hint: '桌均 ' + Y(s.avgPerTable) + ' / 当日结账 ' + s.orders + ' 单' }
     ].map(function (c) {
       return '<div class="card"><div class="card-label">' + c.label + '</div><div class="card-value">' + esc(c.value) +
         '</div><div class="card-hint">' + esc(c.hint) + '</div></div>';
